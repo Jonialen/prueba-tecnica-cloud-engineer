@@ -3,15 +3,27 @@ variable "nombre" {
   description = "Nombre global del bucket."
 }
 
-variable "acl" {
-  type        = string
-  description = "ACL canned del bucket."
-  default     = "public-read"
+variable "versionado" {
+  type        = bool
+  description = "Conserva versiones anteriores (reenvíos del origen, recuperación ante borrados)."
+  default     = true
 }
 
-variable "versionado" {
-  type    = bool
-  default = false
+variable "dias_versiones_anteriores" {
+  type    = number
+  default = 90
+}
+
+variable "kms_key_arn" {
+  type        = string
+  description = "CMK para SSE-KMS. Si es null se usa SSE-S3 (AES256)."
+  default     = null
+}
+
+variable "force_destroy" {
+  type        = bool
+  description = "Permite destruir el bucket con objetos dentro. Solo para entornos efímeros."
+  default     = false
 }
 
 variable "tags" {

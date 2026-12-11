@@ -34,11 +34,22 @@ variable "variables_entorno" {
 
 variable "politica_json" {
   type        = string
-  description = "Política IAM inline del rol. Si se omite, se usa la política por defecto."
+  description = "Permisos adicionales (JSON) además de escribir sus logs. null = ninguno."
   default     = null
 }
 
 variable "tags" {
   type    = map(string)
   default = {}
+}
+
+variable "retencion_logs_dias" {
+  type    = number
+  default = 30
+}
+
+variable "kms_key_arn" {
+  type        = string
+  description = "CMK para cifrar el log group. null = cifrado por defecto de CloudWatch."
+  default     = null
 }

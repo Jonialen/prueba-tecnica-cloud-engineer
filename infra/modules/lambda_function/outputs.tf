@@ -17,3 +17,7 @@ output "rol_nombre" {
 output "rol_arn" {
   value = aws_iam_role.this.arn
 }
+
+output "log_group" {
+  value = aws_cloudwatch_log_group.this.name
+}

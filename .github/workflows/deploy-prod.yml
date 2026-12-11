@@ -1,0 +1,124 @@
+# ============================================================================
+#  Despliegue a producción (AWS real). NO se ejecuta en esta prueba.
+#
+#  - Sin llaves de acceso: autenticación por OIDC con roles de IAM.
+#  - plan en cada PR que toca infra/ con un rol de SOLO LECTURA (más acceso
+#    al bucket/tabla de estado para leer y tomar el lock).
+#  - apply en main, dentro del environment `production`, que tiene revisores
+#    obligatorios en GitHub: es la aprobación manual.
+#  - Trust policy de los roles (condición sobre
+#    token.actions.githubusercontent.com:sub, con aud = sts.amazonaws.com):
+#      rol de plan  -> "repo:<org>/<repo>:environment:production-plan"
+#      rol de apply -> "repo:<org>/<repo>:environment:production"
+#    El plan corre código del PR con lectura del estado: `production-plan` exige
+#    revisión antes de emitir credenciales; ningún PR asume el rol de escritura.
+#  - Variables del repo: AWS_ROLE_ARN_PLAN, AWS_ROLE_ARN_APPLY,
+#    TF_STATE_BUCKET (inv-tfstate-<cuenta>, creado por infra/bootstrap).
+#    Si no están definidas los jobs se omiten (quedan en verde).
+# ============================================================================
+name: deploy-prod
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+  push:
+    branches: [main]
+    paths:
+      - "infra/**"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+# Un solo despliegue a la vez; nunca se cancela un apply a medias.
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  TERRAFORM_VERSION: "1.9.8"
+  AWS_REGION: us-east-1
+  TF_DIR: infra/envs/prod
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request' && vars.AWS_ROLE_ARN_PLAN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production-plan
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN_PLAN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        run: terraform -chdir="$TF_DIR" init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: terraform plan
+        run: |
+          terraform -chdir="$TF_DIR" plan -input=false -lock-timeout=5m -out=tfplan
+          terraform -chdir="$TF_DIR" show -no-color tfplan > plan.txt
+
+      # Solo el plan renderizado (terraform show redacta los valores sensibles).
+      # El binario tfplan incluye el estado previo sin redactar: no se publica;
+      # el job apply genera su propio plan.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-prod
+          path: plan.txt
+          retention-days: 7
+
+      # Resumen del plan como comentario del PR (opcional, no bloquea).
+      - name: Comentar el plan
+        continue-on-error: true
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('plan.txt', 'utf8');
+            const resumen = plan.split('\n').filter(l => /^Plan:|No changes/.test(l)).join('\n') || 'Ver artefacto plan-prod';
+            const cuerpo = `### terraform plan (prod)\n\`${resumen}\`\n\n<details><summary>Plan completo</summary>\n\n\`\`\`\n${plan.slice(0, 60000)}\n\`\`\`\n</details>`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner, repo: context.repo.repo,
+              issue_number: context.issue.number, body: cuerpo,
+            });
+
+  apply:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN_APPLY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Revisores obligatorios configurados en el environment = aprobación manual.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN_APPLY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform init
+        run: terraform -chdir="$TF_DIR" init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      # Se aplica exactamente el plan generado en este mismo job.
+      - name: terraform plan
+        run: terraform -chdir="$TF_DIR" plan -input=false -lock-timeout=5m -out=tfplan
+
+      - name: terraform apply
+        run: terraform -chdir="$TF_DIR" apply -input=false -lock-timeout=5m tfplan

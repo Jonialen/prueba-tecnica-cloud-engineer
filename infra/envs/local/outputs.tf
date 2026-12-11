@@ -14,5 +14,22 @@ output "lambda_salud" {
   value = module.lambda_salud.nombre
 }
 
-# ⬜ Agrega aquí los outputs que use scripts/smoke_test.sh (id y URL de la API,
-#    URL de la cola y de la DLQ).
+output "cola_url" {
+  value = module.ingesta.cola_url
+}
+
+output "dlq_url" {
+  value = module.ingesta.dlq_url
+}
+
+output "api_id" {
+  value = module.api.api_id
+}
+
+output "api_stage" {
+  value = module.api.stage
+}
+
+output "api_url" {
+  value = module.api.url
+}

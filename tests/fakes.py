@@ -16,31 +16,57 @@ class ConditionalCheckFailed(Exception):
         self.response = {"Error": {"Code": "ConditionalCheckFailedException"}}
 
 
+class NotFound(Exception):
+    """Imita el ClientError 404 de head_object."""
+
+    def __init__(self) -> None:
+        super().__init__("Not Found")
+        self.response = {"Error": {"Code": "404"}}
+
+
 class FakeS3:
     def __init__(self) -> None:
         self.objetos: dict[tuple[str, str], bytes] = {}
         self.copias: list[tuple[str, str]] = []
+        self.versiones: dict[tuple[str, str], list[dict]] = {}
 
     def put(self, bucket: str, key: str, contenido: bytes) -> None:
         self.objetos[(bucket, key)] = contenido
 
-    def get_object(self, Bucket: str, Key: str) -> dict:
+    def get_object(self, Bucket: str, Key: str, **_) -> dict:
         return {"Body": io.BytesIO(self.objetos[(Bucket, Key)])}
 
-    def copy_object(self, CopySource: dict, Bucket: str, Key: str) -> dict:
+    def copy_object(self, CopySource: dict, Bucket: str, Key: str, Metadata: dict | None = None, **_) -> dict:
         self.objetos[(Bucket, Key)] = self.objetos[(CopySource["Bucket"], CopySource["Key"])]
         self.copias.append((Bucket, Key))
-        return {}
+        versiones = self.versiones.setdefault((Bucket, Key), [])
+        versiones.append({"VersionId": f"v{len(versiones) + 1}", "Metadata": dict(Metadata or {})})
+        return {"VersionId": versiones[-1]["VersionId"]}
+
+    def head_object(self, Bucket: str, Key: str, **_) -> dict:
+        if (Bucket, Key) not in self.versiones:
+            raise NotFound()
+        return self.versiones[(Bucket, Key)][-1]
 
 
 class FakeTable:
-    """Soporta put_item con ConditionExpression='attribute_not_exists(pk)'."""
+    """Soporta las condiciones que usa la ingesta en put_item."""
 
     def __init__(self) -> None:
         self.items: dict[str, dict] = {}
 
-    def put_item(self, Item: dict, ConditionExpression: str | None = None, **_) -> dict:
-        if ConditionExpression and "attribute_not_exists" in ConditionExpression and Item["pk"] in self.items:
+    def put_item(self, Item: dict, ConditionExpression: str | None = None,
+                 ExpressionAttributeValues: dict | None = None, **_) -> dict:
+        actual, v = self.items.get(Item["pk"]), ExpressionAttributeValues or {}
+        if ConditionExpression == "attribute_not_exists(pk)":
+            cumple = actual is None
+        elif ConditionExpression and ConditionExpression.startswith("attribute_not_exists(pk) OR"):
+            cumple = actual is None or (actual["estado"] == v[":p"] and actual["lease_hasta"] < v[":t"])
+        elif ConditionExpression == "estado = :p":
+            cumple = actual is not None and actual["estado"] == v[":p"]
+        else:
+            cumple = ConditionExpression is None
+        if not cumple:
             raise ConditionalCheckFailed()
         self.items[Item["pk"]] = dict(Item)
         return {}

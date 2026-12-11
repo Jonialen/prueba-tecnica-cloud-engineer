@@ -32,14 +32,14 @@ validate:      ## terraform validate de local y prod (sin backend)
 lint:          ## tflint sobre todos los módulos y entornos
 	$(TOOLS) bash -c "tflint --init && tflint --recursive"
 
-seguridad:     ## Análisis estático de seguridad
-	$(TOOLS) checkov -d infra --quiet --compact
+seguridad:     ## Análisis estático de seguridad (mismas excepciones que el CI)
+	$(TOOLS) checkov -d infra --config-file .checkov.yaml --quiet --compact
 
 plan-local:
 	$(TOOLS) bash -c "cd $(LOCAL) && terraform init -input=false && terraform plan"
 
-apply-local:
-	$(TOOLS) bash -c "cd $(LOCAL) && terraform init -input=false && terraform apply -auto-approve"
+apply-local:   ## init + adopta log groups creados fuera de Terraform + apply
+	$(TOOLS) bash -c "cd $(LOCAL) && terraform init -input=false && bash ../../../scripts/adoptar_log_groups.sh && terraform apply -auto-approve"
 
 destroy-local:
 	$(TOOLS) bash -c "cd $(LOCAL) && terraform destroy -auto-approve"

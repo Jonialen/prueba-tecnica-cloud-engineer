@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import time
 import urllib.parse
 from datetime import datetime, timezone
 
@@ -110,7 +111,9 @@ def destino_curado(key: str, fuente: str, fecha: str) -> str:
 #     anterior conserva su registro (y su versión en el bucket curado).
 # No se usa el eTag: con SSE-KMS o multipart no es un hash del contenido.
 # No se usa el versionId: cambia aunque el contenido sea idéntico.
-# La llave se hace cumplir con put_item + attribute_not_exists(pk).
+# La llave se hace cumplir con un reclamo condicional (EN_PROCESO con lease):
+# entregas concurrentes no copian dos veces, y el curado guarda el sha256 en
+# su metadata para que un reintento tras una copia exitosa no vuelva a copiar.
 #
 # Clasificación de errores:
 #   · ArchivoInvalido (vacío, encabezado roto, prefijo/nombre desconocido):
@@ -119,23 +122,46 @@ def destino_curado(key: str, fuente: str, fecha: str) -> str:
 #     batchItemFailures, se reintenta y tras maxReceiveCount termina en la DLQ.
 #   · s3:TestEvent: se ignora.
 # ---------------------------------------------------------------------------
-PROCESADO, RECHAZADO = "PROCESADO", "RECHAZADO"
+PROCESADO, RECHAZADO, EN_PROCESO = "PROCESADO", "RECHAZADO", "EN_PROCESO"
+# Más que el timeout de la Lambda (60 s) y menos que el visibility timeout
+# (360 s): el reintento de una entrega que murió puede retomar el reclamo.
+LEASE_SEGUNDOS = int(os.getenv("LEASE_SEGUNDOS", "300"))
 
 
-def _es_condicion_fallida(error: Exception) -> bool:
-    codigo = getattr(error, "response", {}).get("Error", {}).get("Code")
-    return codigo == "ConditionalCheckFailedException"
+class EnProceso(Exception):
+    """Otra entrega del mismo contenido lo está procesando: se reintenta."""
 
 
-def _registrar(tabla, item: dict) -> bool:
-    """Inserta el registro solo si la llave no existe. False si ya existía."""
+def _ahora_epoch() -> int:
+    return int(time.time())
+
+
+def _codigo_error(error: Exception) -> str | None:
+    return getattr(error, "response", {}).get("Error", {}).get("Code")
+
+
+def _finalizar(tabla, item: dict) -> bool:
+    """Cierra el reclamo propio. False si otra entrega ya lo cerró."""
     try:
-        tabla.put_item(Item=item, ConditionExpression="attribute_not_exists(pk)")
+        tabla.put_item(Item=item, ConditionExpression="estado = :p",
+                       ExpressionAttributeValues={":p": EN_PROCESO})
         return True
     except Exception as error:  # noqa: BLE001 - se re-lanza si no es la condición
-        if _es_condicion_fallida(error):
+        if _codigo_error(error) == "ConditionalCheckFailedException":
             return False
         raise
+
+
+def _version_curada(s3, bucket: str, key: str, sha256: str) -> str | None:
+    """VersionId del curado si ya contiene este contenido (copia previa cuyo
+    registro falló); None si hay que copiar."""
+    try:
+        actual = s3.head_object(Bucket=bucket, Key=key)
+    except Exception as error:  # noqa: BLE001 - se re-lanza si no es 404
+        if _codigo_error(error) in ("404", "NoSuchKey", "NotFound"):
+            return None
+        raise
+    return actual.get("VersionId", "") if actual.get("Metadata", {}).get("sha256") == sha256 else None
 
 
 def procesar_objeto(
@@ -151,7 +177,8 @@ def procesar_objeto(
     sha256 = hashlib.sha256(contenido).hexdigest()
     pk = f"{key}#{sha256}"
 
-    if tabla.get_item(Key={"pk": pk}, ConsistentRead=True).get("Item"):
+    existente = tabla.get_item(Key={"pk": pk}, ConsistentRead=True).get("Item")
+    if existente and existente.get("estado") != EN_PROCESO:
         logger.info("duplicado ignorado %s", pk)
         return {"pk": pk, "estado": "DUPLICADO"}
 
@@ -160,27 +187,39 @@ def procesar_objeto(
         "pk": pk, "key": key, "sha256": sha256, "etag": etag,
         "version_landing": version_id or "", "sequencer": sequencer, "procesado_en": ahora,
     }
+    # Reclamo atómico: una sola entrega procesa este contenido a la vez. Uno
+    # vencido (la entrega anterior murió a mitad de camino) se puede retomar.
+    try:
+        t = _ahora_epoch()
+        tabla.put_item(
+            Item={**base, "estado": EN_PROCESO, "lease_hasta": t + LEASE_SEGUNDOS},
+            ConditionExpression="attribute_not_exists(pk) OR (estado = :p AND lease_hasta < :t)",
+            ExpressionAttributeValues={":p": EN_PROCESO, ":t": t},
+        )
+    except Exception as error:  # noqa: BLE001
+        if _codigo_error(error) == "ConditionalCheckFailedException":
+            raise EnProceso(pk) from error
+        raise
+
     try:
         meta = validar_contenido(key, contenido)
     except ArchivoInvalido as error:
         fecha = _FECHA_EN_NOMBRE.search(key)
-        item = {**base, "estado": RECHAZADO, "motivo": str(error),
-                "fecha": fecha_de(key) if fecha else "sin-fecha"}
-        _registrar(tabla, item)
+        _finalizar(tabla, {**base, "estado": RECHAZADO, "motivo": str(error),
+                           "fecha": fecha_de(key) if fecha else "sin-fecha"})
         logger.warning("rechazado %s: %s", key, error)
         return {"pk": pk, "estado": RECHAZADO}
 
     destino = destino_curado(key, meta["fuente"], meta["fecha"])
-    copia = s3.copy_object(CopySource=origen, Bucket=bucket_curado, Key=destino)
-    item = {
-        **base, **meta, "estado": PROCESADO, "curado_key": destino,
-        "curado_version": copia.get("VersionId", ""),
-    }
-    if _registrar(tabla, item):
+    version = _version_curada(s3, bucket_curado, destino, sha256)
+    if version is None:
+        copia = s3.copy_object(CopySource=origen, Bucket=bucket_curado, Key=destino,
+                               Metadata={"sha256": sha256}, MetadataDirective="REPLACE")
+        version = copia.get("VersionId", "")
+    item = {**base, **meta, "estado": PROCESADO, "curado_key": destino, "curado_version": version}
+    if _finalizar(tabla, item):
         logger.info("procesado %s (%s filas)", key, meta["filas"])
         return {"pk": pk, "estado": PROCESADO}
-    # Carrera entre dos entregas concurrentes del mismo evento: la otra ganó.
-    # La copia es del mismo contenido al mismo destino, no se pierde nada.
     return {"pk": pk, "estado": "DUPLICADO"}
 
 
@@ -190,7 +229,10 @@ def procesar_mensaje(body: str, s3, tabla, bucket_curado: str) -> None:
     if evento.get("Event") == "s3:TestEvent":
         logger.info("s3:TestEvent ignorado")
         return
-    for r in evento["Records"]:
+    registros = evento.get("Records")
+    if not isinstance(registros, list) or not registros:
+        raise ValueError("mensaje sin Records: no es un evento de S3 válido")
+    for r in registros:
         obj = r["s3"]["object"]
         procesar_objeto(
             s3, tabla,

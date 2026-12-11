@@ -3,6 +3,7 @@ import json
 
 from conftest import MUESTRAS
 from fakes import FakeS3, FakeTable, evento_s3
+import handler
 from handler import procesar_lote
 
 LANDING, CURADO = "inv-local-landing", "inv-local-curado"
@@ -55,6 +56,7 @@ def test_lote_parcial_y_clasificacion_de_errores():
             _mensaje("test-event", test_event),
             _mensaje("vacio", evento_s3(LANDING, vacio)),
             _mensaje("danado", "{esto no es json"),
+            _mensaje("sin-records", {"Records": []}),
             _mensaje("transitorio", evento_s3(LANDING, "ventas/intradia/no_existe_20260302_0900.csv")),
         ],
         s3,
@@ -64,10 +66,52 @@ def test_lote_parcial_y_clasificacion_de_errores():
 
     # Solo se reintentan el mensaje dañado y el error transitorio; los buenos no.
     assert respuesta == {
-        "batchItemFailures": [{"itemIdentifier": "danado"}, {"itemIdentifier": "transitorio"}]
+        "batchItemFailures": [
+            {"itemIdentifier": "danado"}, {"itemIdentifier": "sin-records"}, {"itemIdentifier": "transitorio"},
+        ]
     }
     estados = {i["key"]: i["estado"] for i in tabla.items.values()}
     assert estados == {KEY_0800: "PROCESADO", vacio: "RECHAZADO"}
     rechazado = next(i for i in tabla.items.values() if i["estado"] == "RECHAZADO")
     assert "vacío" in rechazado["motivo"]
     assert s3.copias == [(CURADO, "ventas/intradia/fecha=2026-03-02/ventas_20260302_0800.csv")]
+
+
+def test_concurrencia_y_reintento_dejan_una_sola_version_curada(monkeypatch):
+    s3, tabla = FakeS3(), FakeTable()
+    s3.put(LANDING, KEY_0800, (MUESTRAS / "ventas_20260302_0800.csv").read_bytes())
+    evento = evento_s3(LANDING, KEY_0800)
+    copiar, respuestas_b = s3.copy_object, []
+
+    def copia_con_entrega_concurrente(**kw):  # B llega mientras A está copiando
+        respuestas_b.append(procesar_lote([_mensaje("b", evento)], s3, tabla, CURADO))
+        return copiar(**kw)
+
+    s3.copy_object = copia_con_entrega_concurrente
+    assert procesar_lote([_mensaje("a", evento)], s3, tabla, CURADO) == {"batchItemFailures": []}
+    s3.copy_object = copiar
+    assert respuestas_b == [{"batchItemFailures": [{"itemIdentifier": "b"}]}]  # se reintenta
+    assert procesar_lote([_mensaje("b", evento)], s3, tabla, CURADO) == {"batchItemFailures": []}
+    destino = (CURADO, "ventas/intradia/fecha=2026-03-02/ventas_20260302_0800.csv")
+    assert len(s3.versiones[destino]) == 1
+    (registro,) = tabla.items.values()
+    assert (registro["estado"], registro["curado_version"]) == ("PROCESADO", "v1")
+
+    # Copia exitosa y falla transitoria al registrar: el reintento converge sin otra versión.
+    key_1400 = "ventas/intradia/ventas_20260302_1400.csv"
+    s3.put(LANDING, key_1400, (MUESTRAS / "ventas_20260302_1400.csv").read_bytes())
+    poner, fallas = tabla.put_item, []
+
+    def put_que_falla_una_vez(Item, **kw):
+        if Item["estado"] == "PROCESADO" and not fallas:
+            fallas.append(Item["pk"])
+            raise RuntimeError("DynamoDB no disponible")
+        return poner(Item, **kw)
+
+    tabla.put_item = put_que_falla_una_vez
+    ev_1400 = evento_s3(LANDING, key_1400)
+    assert procesar_lote([_mensaje("c", ev_1400)], s3, tabla, CURADO) == {"batchItemFailures": [{"itemIdentifier": "c"}]}
+    monkeypatch.setattr(handler, "_ahora_epoch", lambda: 10**10)  # el reclamo venció
+    assert procesar_lote([_mensaje("c", ev_1400)], s3, tabla, CURADO) == {"batchItemFailures": []}
+    assert len(s3.versiones[(CURADO, "ventas/intradia/fecha=2026-03-02/ventas_20260302_1400.csv")]) == 1
+    assert tabla.items[fallas[0]]["estado"] == "PROCESADO"

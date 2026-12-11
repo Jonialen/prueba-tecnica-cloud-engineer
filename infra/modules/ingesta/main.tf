@@ -115,7 +115,7 @@ data "aws_iam_policy_document" "lambda" {
   }
   statement {
     sid       = "EscribirCurado"
-    actions   = ["s3:PutObject", "s3:PutObjectTagging"]
+    actions   = ["s3:PutObject", "s3:PutObjectTagging", "s3:GetObject"] # GetObject: head_object
     resources = ["${var.bucket_curado_arn}/*"]
   }
   statement {

@@ -8,10 +8,10 @@
 #    obligatorios en GitHub: es la aprobación manual.
 #  - Trust policy de los roles (condición sobre
 #    token.actions.githubusercontent.com:sub, con aud = sts.amazonaws.com):
-#      rol de plan  -> "repo:<org>/<repo>:pull_request"
+#      rol de plan  -> "repo:<org>/<repo>:environment:production-plan"
 #      rol de apply -> "repo:<org>/<repo>:environment:production"
-#    Así un PR (incluso desde una rama maliciosa) nunca puede asumir el rol
-#    que escribe en prod.
+#    El plan corre código del PR con lectura del estado: `production-plan` exige
+#    revisión antes de emitir credenciales; ningún PR asume el rol de escritura.
 #  - Variables del repo: AWS_ROLE_ARN_PLAN, AWS_ROLE_ARN_APPLY,
 #    TF_STATE_BUCKET (inv-tfstate-<cuenta>, creado por infra/bootstrap).
 #    Si no están definidas los jobs se omiten (quedan en verde).
@@ -48,6 +48,7 @@ jobs:
     if: github.event_name == 'pull_request' && vars.AWS_ROLE_ARN_PLAN != ''
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment: production-plan
     steps:
       - uses: actions/checkout@v4
 

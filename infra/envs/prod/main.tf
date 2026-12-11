@@ -83,6 +83,13 @@ resource "aws_db_instance" "postgres" {
   performance_insights_enabled        = true
   enabled_cloudwatch_logs_exports     = ["postgresql"]
   tags                                = local.tags
+  # Cifrar una instancia existente la REEMPLAZA (base vacía). Migración: copiar
+  # un snapshot cifrado, restaurarlo aquí y validar datos antes del corte.
+  snapshot_identifier = var.db_snapshot_cifrado
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 module "lambda_salud" {

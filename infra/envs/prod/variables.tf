@@ -22,3 +22,9 @@ variable "db_multi_az" {
   description = "Standby síncrono en otra AZ. Ver docs/ARQUITECTURA.md (RTO)."
   default     = true
 }
+
+variable "db_snapshot_cifrado" {
+  type        = string
+  description = "Snapshot cifrado desde el que se restaura la base al migrar. null = base nueva."
+  default     = null
+}

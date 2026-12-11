@@ -36,6 +36,25 @@ resource "aws_db_subnet_group" "this" {
   tags       = local.tags
 }
 
+# Auditoría de cambios de esquema y queries lentas (> 1 s) en los logs.
+resource "aws_db_parameter_group" "postgres" {
+  name   = "${local.prefijo}-postgres16"
+  family = "postgres16"
+  parameter {
+    name  = "log_statement"
+    value = "ddl"
+  }
+  parameter {
+    name  = "log_min_duration_statement"
+    value = "1000"
+  }
+  parameter {
+    name  = "log_connections"
+    value = "1"
+  }
+  tags = local.tags
+}
+
 resource "aws_db_instance" "postgres" {
   identifier        = "${local.prefijo}-postgres"
   engine            = "postgres"

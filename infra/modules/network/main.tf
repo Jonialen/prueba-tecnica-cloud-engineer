@@ -18,6 +18,12 @@ resource "aws_vpc" "this" {
   tags                 = merge(var.tags, { Name = "${var.prefijo}-vpc" })
 }
 
+# El SG por defecto queda sin reglas: nada debe usarlo por accidente.
+resource "aws_default_security_group" "this" {
+  vpc_id = aws_vpc.this.id
+  tags   = merge(var.tags, { Name = "${var.prefijo}-default-sin-reglas" })
+}
+
 resource "aws_internet_gateway" "this" {
   vpc_id = aws_vpc.this.id
   tags   = merge(var.tags, { Name = "${var.prefijo}-igw" })
@@ -28,7 +34,7 @@ resource "aws_subnet" "publica" {
   vpc_id                  = aws_vpc.this.id
   cidr_block              = cidrsubnet(var.cidr, 8, count.index)
   availability_zone       = local.azs[count.index]
-  map_public_ip_on_launch = true
+  map_public_ip_on_launch = false
   tags                    = merge(var.tags, { Name = "${var.prefijo}-publica-${count.index}" })
 }
 

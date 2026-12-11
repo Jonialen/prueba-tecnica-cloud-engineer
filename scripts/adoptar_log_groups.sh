@@ -11,13 +11,18 @@ declare -A GRUPOS=(
   ["module.api.module.lambda.aws_cloudwatch_log_group.this"]="/aws/lambda/inv-local-api-archivos"
 )
 
+en_estado=$(terraform state list 2>/dev/null || true)
+
 for direccion in "${!GRUPOS[@]}"; do
   grupo="${GRUPOS[$direccion]}"
-  terraform state show "$direccion" >/dev/null 2>&1 && continue
+  grep -qxF "$direccion" <<<"$en_estado" && continue
   existe=$(aws logs describe-log-groups --log-group-name-prefix "$grupo" \
     --query "logGroups[?logGroupName=='$grupo'] | length(@)" --output text)
   if [ "$existe" = "1" ]; then
     echo "adoptando $grupo"
-    terraform import -input=false "$direccion" "$grupo" >/dev/null
+    # Si ya estaba en el estado (lectura anterior incompleta), no es un error.
+    if ! salida=$(terraform import -input=false "$direccion" "$grupo" 2>&1); then
+      grep -q "already managed by Terraform" <<<"$salida" || { echo "$salida" >&2; exit 1; }
+    fi
   fi
 done

@@ -16,11 +16,14 @@ locals {
 module "bucket_landing" {
   source = "../../modules/s3_bucket"
   nombre = "${local.prefijo}-landing"
+  # Entorno efímero: `make destroy-local` debe poder borrar buckets con objetos.
+  force_destroy = true
 }
 
 module "bucket_curado" {
-  source = "../../modules/s3_bucket"
-  nombre = "${local.prefijo}-curado"
+  source        = "../../modules/s3_bucket"
+  nombre        = "${local.prefijo}-curado"
+  force_destroy = true
 }
 
 module "tabla_control" {

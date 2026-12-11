@@ -38,8 +38,8 @@ seguridad:     ## Análisis estático de seguridad (mismas excepciones que el CI
 plan-local:
 	$(TOOLS) bash -c "cd $(LOCAL) && terraform init -input=false && terraform plan"
 
-apply-local:
-	$(TOOLS) bash -c "cd $(LOCAL) && terraform init -input=false && terraform apply -auto-approve"
+apply-local:   ## init + adopta log groups creados fuera de Terraform + apply
+	$(TOOLS) bash -c "cd $(LOCAL) && terraform init -input=false && bash ../../../scripts/adoptar_log_groups.sh && terraform apply -auto-approve"
 
 destroy-local:
 	$(TOOLS) bash -c "cd $(LOCAL) && terraform destroy -auto-approve"

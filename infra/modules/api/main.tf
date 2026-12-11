@@ -84,7 +84,7 @@ resource "aws_api_gateway_deployment" "this" {
   triggers = {
     redeploy = sha1(jsonencode([
       [for r in aws_api_gateway_resource.ruta : r.id],
-      [for m in aws_api_gateway_method.get : m.id],
+      [for m in aws_api_gateway_method.get : [m.id, m.authorization]],
       [for i in aws_api_gateway_integration.lambda : [i.id, i.uri]],
     ]))
   }

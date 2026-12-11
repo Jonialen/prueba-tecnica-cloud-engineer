@@ -69,12 +69,13 @@ jobs:
           terraform -chdir="$TF_DIR" plan -input=false -lock-timeout=5m -out=tfplan
           terraform -chdir="$TF_DIR" show -no-color tfplan > plan.txt
 
+      # Solo el plan renderizado (terraform show redacta los valores sensibles).
+      # El binario tfplan incluye el estado previo sin redactar: no se publica;
+      # el job apply genera su propio plan.
       - uses: actions/upload-artifact@v4
         with:
-          name: tfplan-prod
-          path: |
-            ${{ env.TF_DIR }}/tfplan
-            plan.txt
+          name: plan-prod
+          path: plan.txt
           retention-days: 7
 
       # Resumen del plan como comentario del PR (opcional, no bloquea).
@@ -85,7 +86,7 @@ jobs:
           script: |
             const fs = require('fs');
             const plan = fs.readFileSync('plan.txt', 'utf8');
-            const resumen = plan.split('\n').filter(l => /^Plan:|No changes/.test(l)).join('\n') || 'Ver artefacto tfplan-prod';
+            const resumen = plan.split('\n').filter(l => /^Plan:|No changes/.test(l)).join('\n') || 'Ver artefacto plan-prod';
             const cuerpo = `### terraform plan (prod)\n\`${resumen}\`\n\n<details><summary>Plan completo</summary>\n\n\`\`\`\n${plan.slice(0, 60000)}\n\`\`\`\n</details>`;
             await github.rest.issues.createComment({
               owner: context.repo.owner, repo: context.repo.repo,

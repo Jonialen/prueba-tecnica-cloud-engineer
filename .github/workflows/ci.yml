@@ -95,7 +95,9 @@ jobs:
       # Publicar el SARIF es informativo: si Code Scanning no está habilitado
       # en el repo (p. ej. un fork privado) no debe tumbar el job.
       - name: Subir SARIF
-        if: always() && hashFiles('resultados/results_sarif.sarif') != ''
+        # Sin hashFiles(): si falla al evaluar el `if` tumba el job aunque el paso
+        # tenga continue-on-error. Si no hay SARIF, el paso falla sin efecto.
+        if: ${{ !cancelled() }}
         continue-on-error: true
         uses: github/codeql-action/upload-sarif@v3
         with:

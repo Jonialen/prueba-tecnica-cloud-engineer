@@ -1,1 +1,3 @@
-# ⬜ Expón al menos el ARN del tópico de alertas.
+output "topico_alertas_arn" {
+  value = aws_sns_topic.alertas.arn
+}

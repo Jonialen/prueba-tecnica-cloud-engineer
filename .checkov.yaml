@@ -1,0 +1,34 @@
+# Configuración de checkov (CI: job `seguridad`, BLOQUEANTE).
+# Cada check omitido está justificado como "no aplica" en
+# docs/SEGURIDAD.md, sección "Hallazgos de checkov descartados".
+# Agregar un skip aquí exige documentar su motivo allá.
+framework:
+  - terraform
+skip-check:
+  - CKV_AWS_117   # Lambda en VPC: solo usa APIs públicas de AWS
+  - CKV_AWS_116   # DLQ de función: la DLQ correcta es la de la cola SQS
+  - CKV_AWS_50    # X-Ray: flujo de un salto, basta con logs estructurados
+  - CKV_AWS_115   # Concurrencia reservada: acotada en el event source mapping
+  - CKV_AWS_272   # Code signing: desproporcionado, lo cubre el CI con OIDC
+  - CKV_AWS_144   # Replicación entre regiones: decisión de RPO, no del módulo
+  - CKV_AWS_145   # KMS CMK en S3 (ver "Lo que no corregí" #1)
+  - CKV_AWS_158   # KMS CMK en logs (ver "Lo que no corregí" #1)
+  - CKV_AWS_173   # KMS CMK en variables de Lambda (ver "Lo que no corregí" #1)
+  - CKV2_AWS_62   # Notificaciones S3: solo aplica al landing, que ya notifica
+  - CKV_AWS_18    # Access logging S3: cubierto con CloudTrail data events
+  - CKV_AWS_119   # KMS CMK en DynamoDB (ver "Lo que no corregí" #1)
+  - CKV_AWS_354   # KMS CMK en Performance Insights (ver "Lo que no corregí" #1)
+  - CKV_AWS_118   # Enhanced monitoring RDS: Performance Insights alcanza a esta escala
+  - CKV_AWS_59    # Autenticación de la API: parametrizada (var.autorizacion), AWS_IAM en prod
+  - CKV2_AWS_53   # Validación de request: la hace la Lambda (fecha AAAA-MM-DD -> 400)
+  - CKV_AWS_76    # Access logs de API GW: requieren el rol de cuenta (baseline de cuenta)
+  - CKV2_AWS_4    # Execution logging de API GW: mismo motivo que CKV_AWS_76
+  - CKV_AWS_73    # X-Ray en API GW: mismo criterio que CKV_AWS_50
+  - CKV_AWS_120   # Caché de API GW: la consola debe mostrar el estado actual
+  - CKV_AWS_225   # Caché en method settings: mismo motivo que CKV_AWS_120
+  - CKV2_AWS_51   # Certificado de cliente: API regional con IAM, no mTLS
+  - CKV2_AWS_29   # WAF: ver "Lo que no corregí" #4
+  - CKV_AWS_338   # Retención de logs de 1 año: 30 días es decisión de costo
+  - CKV2_AWS_5    # SG app sin adjuntar: lo consumen los workloads (output del módulo)
+  - CKV_AWS_394   # Pin de AZ por id: se toman 2 AZ fijas con slice, sin expansión
+  - CKV2_AWS_30   # Falso positivo: el parameter group sí define log_statement y log_min_duration_statement

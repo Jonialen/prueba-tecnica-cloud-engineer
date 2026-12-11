@@ -32,7 +32,19 @@ Ordenados por severidad. La severidad combina la probabilidad de explotación co
 | 3 | Rotar la contraseña filtrada y limpiar el historial | Es una acción operativa, no de código | Ver la sección 4 |
 | 4 | WAF y autenticación en la API | La API de control es interna. Está en el diseño de ARQUITECTURA.md | API privada (endpoint de VPC) o un authorizer IAM/Cognito, más un WAF con rate limit |
 
+### Hallazgos de checkov corregidos en una segunda pasada
+
+| Check | Corrección | Commit |
+|---|---|---|
+| `CKV2_AWS_12` | El SG por defecto de la VPC queda sin reglas | `0a180a0` |
+| `CKV_AWS_130` | Las subredes públicas no asignan IP pública automáticamente | ídem |
+| `CKV2_AWS_30` | Parameter group con `log_statement = ddl`, `log_min_duration_statement = 1000` y `log_connections` | ídem |
+| `CKV2_AWS_61`, `CKV_AWS_300` | Lifecycle en el bucket de estado: expiración de versiones viejas y de multipart incompletos | ídem |
+| `CKV_AWS_237` | `create_before_destroy` en la REST API | commit del módulo api |
+
 ### Hallazgos de checkov descartados
+
+Cada uno figura en `.checkov.yaml`. checkov **bloquea** el PR (DECISIONES.md #6), así que omitir un check nuevo exige justificarlo aquí, en el mismo PR.
 
 | Check | Motivo |
 |---|---|
@@ -45,6 +57,19 @@ Ordenados por severidad. La severidad combina la probabilidad de explotación co
 | `CKV_AWS_145` / `CKV_AWS_158` / `CKV_AWS_173` (KMS CMK) | Ver "Lo que no corregí" #1 |
 | `CKV2_AWS_62` (notificaciones de eventos en S3) | Solo aplica al landing, que ya notifica a SQS |
 | `CKV_AWS_18` (access logging de S3) | Se cubre en prod con CloudTrail data events sobre los buckets de datos |
+| `CKV_AWS_119` / `CKV_AWS_354` (KMS CMK en DynamoDB y Performance Insights) | Ver "Lo que no corregí" #1 |
+| `CKV_AWS_118` (enhanced monitoring de RDS) | Performance Insights y las métricas de CloudWatch alcanzan a esta escala; el monitoreo cada segundo requiere otro rol y tiene costo |
+| `CKV_AWS_59` (API sin autenticación) | Está parametrizada (`var.autorizacion`): `NONE` en local y `AWS_IAM` o authorizer en prod. checkov evalúa el valor por defecto |
+| `CKV2_AWS_53` (validación de request) | La valida la Lambda: `fecha` con formato `AAAA-MM-DD`, si no devuelve 400 (probado en el smoke) |
+| `CKV_AWS_76` / `CKV2_AWS_4` (access y execution logs de API Gateway) | Requieren `aws_api_gateway_account` con un rol de CloudWatch, que es un recurso **único por cuenta y región**: pertenece al baseline de la cuenta, no a este módulo |
+| `CKV_AWS_73` (X-Ray en API Gateway) | Mismo criterio que `CKV_AWS_50` |
+| `CKV_AWS_120` / `CKV_AWS_225` (caché de API Gateway) | La consola de operación tiene que mostrar el estado actual de la ingesta; además la caché tiene costo por hora |
+| `CKV2_AWS_51` (certificado de cliente) | API regional con autenticación IAM: mTLS no aporta |
+| `CKV2_AWS_29` (WAF) | Ver "Lo que no corregí" #4 |
+| `CKV_AWS_338` (retención de logs ≥ 1 año) | 30 días es una decisión de costo: son logs operativos. La auditoría vive en CloudTrail y en la tabla de control (con PITR) |
+| `CKV2_AWS_5` (SG `app` sin adjuntar) | El módulo lo expone como output para que lo usen los workloads que acceden a la base |
+| `CKV_AWS_394` (fijar AZ por id) | El módulo toma exactamente 2 AZ con `slice`: una AZ nueva no amplía el conjunto |
+| `CKV2_AWS_30` (query logging) | **Falso positivo**: el parameter group define `log_statement` y `log_min_duration_statement` (es lo que pide la regla), pero la regla de grafo no lo detecta |
 
 ## 4. Si esto ya estuviera en producción
 

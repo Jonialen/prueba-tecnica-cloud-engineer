@@ -1,11 +1,31 @@
 # ============================================================================
-#  CI. ✅ Entregado: job de pruebas unitarias.
-#  ⬜ Tu entregable (ENUNCIADO.md, sección 3.5).
+#  CI de cada Pull Request (ENUNCIADO.md, sección 3.5).
+#    pruebas    -> pytest de las Lambdas.
+#    terraform  -> fmt, validate (local, prod, bootstrap) y tflint.
+#    seguridad  -> checkov BLOQUEANTE, con una lista de omisiones explícita y
+#                  justificada en .checkov.yaml (ver docs/SEGURIDAD.md y
+#                  DECISIONES.md #5). Además publica SARIF en Code Scanning.
+#    localstack -> levanta LocalStack 4.12, aplica el entorno local y corre la
+#                  prueba de humo de punta a punta (igual que `make` en local).
+#  Versiones fijadas igual que en Dockerfile.tools.
 # ============================================================================
 name: ci
 
 on:
   pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TERRAFORM_VERSION: "1.9.8"
+  TFLINT_VERSION: "v0.53.0"
 
 jobs:
   pruebas:
@@ -18,17 +38,97 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
 
-  # ⬜ terraform:
-  #   fmt -check, validate de local y prod, tflint.
-  #
-  # ⬜ seguridad:
-  #   checkov sobre infra/. Decide si bloquea el PR o solo reporta, y
-  #   justifícalo.
-  #
-  # ⬜ plan-local:
-  #   levanta LocalStack 4.12 como service container y corre terraform plan
-  #   (o apply + smoke test) del entorno local.
-  #
-  # ⬜ despliegue a prod (NO se ejecuta en esta prueba):
-  #   deja el workflow escrito, sin llaves de acceso. Autenticación por OIDC
-  #   con un rol de IAM, plan en el PR y apply en main con aprobación manual.
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive infra
+
+      # Sin backend: validar no necesita credenciales ni estado remoto.
+      - name: terraform validate
+        run: |
+          for dir in infra/envs/local infra/envs/prod infra/bootstrap; do
+            echo "== $dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+          done
+
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: tflint
+        env:
+          # Evita el límite de la API de GitHub al descargar el plugin de AWS.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init
+          tflint --recursive
+
+  seguridad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+
+      # Bloqueante: cualquier check fallido que no esté en la lista de
+      # omisiones justificadas de .checkov.yaml hace fallar el PR.
+      - name: checkov
+        run: |
+          checkov -d infra --config-file .checkov.yaml --compact --quiet \
+            -o cli -o sarif --output-file-path console,resultados
+
+      # Publicar el SARIF es informativo: si Code Scanning no está habilitado
+      # en el repo (p. ej. un fork privado) no debe tumbar el job.
+      - name: Subir SARIF
+        if: always() && hashFiles('resultados/results_sarif.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: resultados/results_sarif.sarif
+          category: checkov
+
+  localstack:
+    needs: [terraform, pruebas]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Mismo docker-compose que en local (LocalStack 4.12 + contenedor tools)
+      # en vez de un service container: así la red de las Lambdas
+      # (LAMBDA_DOCKER_NETWORK) y el endpoint http://localstack:4566 son
+      # idénticos a los de la máquina del desarrollador. `--wait` espera el
+      # healthcheck; `depends_on: service_healthy` lo repite para tools.
+      - name: Levantar LocalStack
+        run: |
+          docker compose up -d --wait localstack
+          docker compose build tools
+
+      - name: terraform apply (local)
+        run: make apply-local
+
+      - name: Prueba de humo
+        run: make smoke
+
+      - name: Logs de LocalStack
+        if: failure()
+        run: docker compose logs --tail=300 localstack
+
+      - name: Apagar
+        if: always()
+        run: docker compose down -v

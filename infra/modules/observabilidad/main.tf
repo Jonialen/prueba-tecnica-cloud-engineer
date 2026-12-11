@@ -43,6 +43,12 @@ resource "aws_cloudwatch_metric_alarm" "dlq_con_mensajes" {
   alarm_actions       = local.acciones
   ok_actions          = local.acciones
   tags                = var.tags
+
+  # LocalStack 4.12 no persiste los tags de las alarmas: sin esto, cada plan
+  # muestra un cambio de tags_all. En AWS los tags se aplican al crear.
+  lifecycle {
+    ignore_changes = [tags_all]
+  }
 }
 
 # 2. La ingesta está trabada: el mensaje más viejo lleva más de 15 minutos.
@@ -61,6 +67,12 @@ resource "aws_cloudwatch_metric_alarm" "cola_atrasada" {
   alarm_actions       = local.acciones
   ok_actions          = local.acciones
   tags                = var.tags
+
+  # LocalStack 4.12 no persiste los tags de las alarmas: sin esto, cada plan
+  # muestra un cambio de tags_all. En AWS los tags se aplican al crear.
+  lifecycle {
+    ignore_changes = [tags_all]
+  }
 }
 
 # 3. El origen rompió el contrato: archivo RECHAZADO (vacío, encabezado distinto).
@@ -89,6 +101,12 @@ resource "aws_cloudwatch_metric_alarm" "rechazados" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.acciones
   tags                = var.tags
+
+  # LocalStack 4.12 no persiste los tags de las alarmas: sin esto, cada plan
+  # muestra un cambio de tags_all. En AWS los tags se aplican al crear.
+  lifecycle {
+    ignore_changes = [tags_all]
+  }
 }
 
 # 4. La función se cae (no confundir con fallas por mensaje, que maneja el
@@ -108,6 +126,12 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errores" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.acciones
   tags                = var.tags
+
+  # LocalStack 4.12 no persiste los tags de las alarmas: sin esto, cada plan
+  # muestra un cambio de tags_all. En AWS los tags se aplican al crear.
+  lifecycle {
+    ignore_changes = [tags_all]
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
@@ -125,6 +149,12 @@ resource "aws_cloudwatch_metric_alarm" "lambda_throttles" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.acciones
   tags                = var.tags
+
+  # LocalStack 4.12 no persiste los tags de las alarmas: sin esto, cada plan
+  # muestra un cambio de tags_all. En AWS los tags se aplican al crear.
+  lifecycle {
+    ignore_changes = [tags_all]
+  }
 }
 
 # 5. La API de control devuelve errores de servidor.
@@ -142,4 +172,10 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = local.acciones
   tags                = var.tags
+
+  # LocalStack 4.12 no persiste los tags de las alarmas: sin esto, cada plan
+  # muestra un cambio de tags_all. En AWS los tags se aplican al crear.
+  lifecycle {
+    ignore_changes = [tags_all]
+  }
 }

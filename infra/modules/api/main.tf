@@ -78,12 +78,14 @@ resource "aws_api_gateway_integration" "lambda" {
 resource "aws_api_gateway_deployment" "this" {
   rest_api_id = aws_api_gateway_rest_api.this.id
 
-  # Redespliega cuando cambian rutas, métodos o integraciones.
+  # Redespliega cuando cambian rutas, métodos o integraciones. Se hashean
+  # solo ids y la URI: hashear los objetos completos incluye atributos que
+  # cambian en cada lectura y fuerza un redeploy en cada plan.
   triggers = {
     redeploy = sha1(jsonencode([
-      aws_api_gateway_resource.ruta,
-      aws_api_gateway_method.get,
-      aws_api_gateway_integration.lambda,
+      [for r in aws_api_gateway_resource.ruta : r.id],
+      [for m in aws_api_gateway_method.get : m.id],
+      [for i in aws_api_gateway_integration.lambda : [i.id, i.uri]],
     ]))
   }
 

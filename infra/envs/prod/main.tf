@@ -37,25 +37,33 @@ resource "aws_db_subnet_group" "this" {
 }
 
 resource "aws_db_instance" "postgres" {
-  identifier              = "${local.prefijo}-postgres"
-  engine                  = "postgres"
-  engine_version          = "16"
-  instance_class          = var.db_clase
-  allocated_storage       = 50
-  db_name                 = "inventario_db"
-  username                = var.db_usuario
+  identifier        = "${local.prefijo}-postgres"
+  engine            = "postgres"
+  engine_version    = "16"
+  instance_class    = var.db_clase
+  allocated_storage = 50
+  db_name           = "inventario_db"
+  username          = var.db_usuario
   # RDS genera la contraseña, la guarda en Secrets Manager y la rota.
   # Nunca pasa por Terraform, el estado ni el repositorio.
-  manage_master_user_password = true
-  db_subnet_group_name    = aws_db_subnet_group.this.name
-  vpc_security_group_ids  = [module.red.sg_db_id]
-  publicly_accessible     = true
-  storage_encrypted       = false
-  multi_az                = false
-  backup_retention_period = 0
-  deletion_protection     = false
-  skip_final_snapshot     = true
-  tags                    = local.tags
+  manage_master_user_password         = true
+  db_subnet_group_name                = aws_db_subnet_group.this.name
+  vpc_security_group_ids              = [module.red.sg_db_id]
+  publicly_accessible                 = false
+  storage_encrypted                   = true
+  multi_az                            = var.db_multi_az
+  backup_retention_period             = 7
+  backup_window                       = "07:00-08:00"
+  maintenance_window                  = "sun:08:00-sun:09:00"
+  copy_tags_to_snapshot               = true
+  deletion_protection                 = true
+  skip_final_snapshot                 = false
+  final_snapshot_identifier           = "${local.prefijo}-postgres-final"
+  auto_minor_version_upgrade          = true
+  iam_database_authentication_enabled = true
+  performance_insights_enabled        = true
+  enabled_cloudwatch_logs_exports     = ["postgresql"]
+  tags                                = local.tags
 }
 
 module "lambda_salud" {
@@ -70,7 +78,7 @@ module "lambda_salud" {
     DB_SECRET_ARN = aws_db_instance.postgres.master_user_secret[0].secret_arn
   }
   politica_json = data.aws_iam_policy_document.salud.json
-  tags = local.tags
+  tags          = local.tags
 }
 
 data "aws_iam_policy_document" "salud" {

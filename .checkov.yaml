@@ -31,4 +31,3 @@ skip-check:
   - CKV_AWS_338   # Retención de logs de 1 año: 30 días es decisión de costo
   - CKV2_AWS_5    # SG app sin adjuntar: lo consumen los workloads (output del módulo)
   - CKV_AWS_394   # Pin de AZ por id: se toman 2 AZ fijas con slice, sin expansión
-  - CKV2_AWS_30   # Falso positivo: el parameter group sí define log_statement y log_min_duration_statement

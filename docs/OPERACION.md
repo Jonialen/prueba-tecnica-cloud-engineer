@@ -69,7 +69,7 @@ Llega la alarma `ingesta-dlq-con-mensajes`. Significa que un mensaje falló 5 ve
    aws s3 cp "s3://$LANDING/<key>" "s3://$LANDING/<key>" --metadata-directive REPLACE \
      --metadata reproceso="$(date -u +%FT%TZ)"
    ```
-   Si lo que se quiere reprocesar es una versión **anterior**, primero se restaura esa versión como la actual (`aws s3api copy-object --copy-source "$LANDING/<key>?versionId=<id>"`).
+   Si lo que se quiere reprocesar es una versión **anterior**, primero se restaura esa versión como la actual (`aws s3api head-object --bucket "$LANDING" --key "<key>" --version-id <id>` para comprobar que existe **antes** del paso 3, y después `aws s3api copy-object --copy-source "$LANDING/<key>?versionId=<id>" --bucket "$LANDING" --key "<key>"`).
 5. **Verificar**: el registro vuelve a aparecer como PROCESADO con un `procesado_en` nuevo, y la cola queda vacía.
 
 Para reprocesar un día completo se repiten los pasos 2 a 4 para cada `pk` de `GET /archivos?fecha=...`.

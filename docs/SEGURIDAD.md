@@ -30,6 +30,8 @@ Ordenados por severidad. La severidad combina la probabilidad de explotación co
 | 1 | Cifrado con CMK propia (KMS) en S3, SQS, DynamoDB y logs | En LocalStack no aporta nada verificable. Los módulos ya aceptan `kms_key_arn` | Una CMK por dominio de datos en prod, con rotación anual, y pasarla a los módulos. La key policy autoriza solo a los roles que leen y escriben |
 | 2 | Lambdas de prod dentro de la VPC | El módulo `lambda_function` no tiene `vpc_config` y la Lambda `salud` de prod es un borrador | Agregar `subnet_ids` y `security_group_ids` opcionales al módulo, usar el SG `app` y subredes privadas con VPC endpoints (S3 y DynamoDB gateway, Secrets Manager interface) en lugar de NAT |
 | 3 | Rotar la contraseña filtrada y limpiar el historial | Es una acción operativa, no de código | Ver la sección 4 |
+| 5 | El tópico SNS usa la llave administrada `alias/aws/sns`: en AWS, CloudWatch no puede publicar en él, así que **la alarma de la DLQ no notificaría** (lo detectó la revisión independiente) | LocalStack de este repo no tiene KMS habilitado, así que no se puede verificar aquí | CMK propia con una key policy que dé `kms:GenerateDataKey*` y `kms:Decrypt` al principal `cloudwatch.amazonaws.com`, pasarla al tópico y verificar la entrega con `aws cloudwatch set-alarm-state` |
+| 6 | El metric filter `rechazado` cuenta cualquier línea con esa palabra | Bajo impacto (solo ruido) | Logs JSON y un filtro por campo `{ $.estado = "RECHAZADO" }` |
 | 4 | WAF y autenticación en la API | La API de control es interna. Está en el diseño de ARQUITECTURA.md | API privada (endpoint de VPC) o un authorizer IAM/Cognito, más un WAF con rate limit |
 
 ### Hallazgos de checkov corregidos en una segunda pasada
@@ -69,7 +71,6 @@ Cada uno figura en `.checkov.yaml`. checkov **bloquea** el PR (DECISIONES.md #6)
 | `CKV_AWS_338` (retención de logs ≥ 1 año) | 30 días es una decisión de costo: son logs operativos. La auditoría vive en CloudTrail y en la tabla de control (con PITR) |
 | `CKV2_AWS_5` (SG `app` sin adjuntar) | El módulo lo expone como output para que lo usen los workloads que acceden a la base |
 | `CKV_AWS_394` (fijar AZ por id) | El módulo toma exactamente 2 AZ con `slice`: una AZ nueva no amplía el conjunto |
-| `CKV2_AWS_30` (query logging) | **Falso positivo**: el parameter group define `log_statement` y `log_min_duration_statement` (es lo que pide la regla), pero la regla de grafo no lo detecta |
 
 ## 4. Si esto ya estuviera en producción
 

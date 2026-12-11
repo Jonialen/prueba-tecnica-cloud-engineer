@@ -52,6 +52,11 @@ resource "aws_db_parameter_group" "postgres" {
     name  = "log_connections"
     value = "1"
   }
+  # Rechaza conexiones sin TLS.
+  parameter {
+    name  = "rds.force_ssl"
+    value = "1"
+  }
   tags = local.tags
 }
 
@@ -66,6 +71,7 @@ resource "aws_db_instance" "postgres" {
   # RDS genera la contraseña, la guarda en Secrets Manager y la rota.
   # Nunca pasa por Terraform, el estado ni el repositorio.
   manage_master_user_password         = true
+  parameter_group_name                = aws_db_parameter_group.postgres.name
   db_subnet_group_name                = aws_db_subnet_group.this.name
   vpc_security_group_ids              = [module.red.sg_db_id]
   publicly_accessible                 = false

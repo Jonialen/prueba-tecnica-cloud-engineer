@@ -1,7 +1,7 @@
 # ============================================================================
 #  Composición del entorno local.
-#  ✅ Entregado: buckets, tabla de control y la Lambda `salud` de ejemplo.
-#  ⬜ Tu entregable: módulos ingesta, api y observabilidad.
+#  Buckets, tabla de control, Lambda `salud`, ingesta (S3 -> SQS -> Lambda),
+#  API de control y observabilidad.
 # ============================================================================
 locals {
   prefijo = "inv-${var.entorno}"
@@ -46,17 +46,36 @@ module "lambda_salud" {
   }
 }
 
-# ⬜ module "ingesta" {
-#   source = "../../modules/ingesta"
-#   ...
-# }
+module "ingesta" {
+  source               = "../../modules/ingesta"
+  prefijo              = local.prefijo
+  source_dir           = "${local.raiz_servicios}/ingesta"
+  bucket_landing_id    = module.bucket_landing.id
+  bucket_landing_arn   = module.bucket_landing.arn
+  bucket_curado_id     = module.bucket_curado.id
+  bucket_curado_arn    = module.bucket_curado.arn
+  tabla_control_nombre = module.tabla_control.nombre
+  tabla_control_arn    = module.tabla_control.arn
+  tags                 = local.tags
+}
 
-# ⬜ module "api" {
-#   source = "../../modules/api"
-#   ...
-# }
+module "api" {
+  source               = "../../modules/api"
+  prefijo              = local.prefijo
+  source_dir           = "${local.raiz_servicios}/api_archivos"
+  tabla_control_nombre = module.tabla_control.nombre
+  tabla_control_arn    = module.tabla_control.arn
+  tags                 = local.tags
+}
 
-# ⬜ module "observabilidad" {
-#   source = "../../modules/observabilidad"
-#   ...
-# }
+module "observabilidad" {
+  source            = "../../modules/observabilidad"
+  prefijo           = local.prefijo
+  cola_nombre       = module.ingesta.cola_nombre
+  dlq_nombre        = module.ingesta.dlq_nombre
+  log_group_ingesta = module.ingesta.log_group
+  lambdas           = [module.lambda_salud.nombre, module.ingesta.lambda_nombre, module.api.lambda_nombre]
+  api_nombre        = module.api.nombre
+  api_stage         = module.api.stage
+  tags              = local.tags
+}

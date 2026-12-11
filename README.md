@@ -5,59 +5,57 @@ Enunciado: [`ENUNCIADO.md`](ENUNCIADO.md). Esfuerzo esperado: **≈ 4 horas**.
 
 Todo corre en tu máquina contra **LocalStack**: no necesitas cuenta de AWS y no genera costos.
 
-## Qué ya está implementado y qué te toca
+## Qué se entrega
 
-| Componente | Estado |
-|---|---|
-| LocalStack 4.12 + contenedor `tools` (Terraform 1.9, tflint, checkov, awscli, pytest) | ✅ Entregado |
-| Módulos `s3_bucket`, `lambda_function`, `dynamodb_table`, `network` | ✅ Entregado (revísalos) |
-| Entorno local: buckets, tabla de control, Lambda `salud` desplegada | ✅ Entregado |
-| Borrador del entorno de producción y bootstrap del estado remoto | ✅ Entregado (revísalo) |
-| Validación y copia en la Lambda de ingesta; Lambda de la API | ✅ Entregado |
-| CI con pruebas unitarias | ✅ Entregado |
-| **Módulo `ingesta` + idempotencia y manejo de errores de la Lambda** | ⬜ Tu entregable |
-| **Módulos `api` y `observabilidad`** | ⬜ Tu entregable |
-| **Revisión de seguridad y correcciones** | ⬜ Tu entregable |
-| **CI completo y workflow de despliegue con OIDC** | ⬜ Tu entregable |
-| **Arquitectura de producción** | ⬜ Tu entregable |
-| **2 pruebas propias + prueba de humo** | ⬜ Tu entregable |
+| Componente | Dónde | Detalle |
+|---|---|---|
+| Ingesta S3 → SQS → Lambda con DLQ | `infra/modules/ingesta`, `services/ingesta/handler.py` | Idempotente por `key#sha256`, fallas parciales del lote, `RECHAZADO` sin reintento, `s3:TestEvent` ignorado. Ver [DECISIONES.md](DECISIONES.md) |
+| API de control | `infra/modules/api` | REST v1 proxy: `GET /salud`, `GET /archivos?fecha=AAAA-MM-DD` |
+| Observabilidad | `infra/modules/observabilidad` | SNS más alarmas (DLQ, cola atrasada, rechazos, errores, 5XX). Ver [docs/OPERACION.md](docs/OPERACION.md) |
+| Revisión de seguridad | Módulos y `infra/envs/prod` | Hallazgos, correcciones y commits en [docs/SEGURIDAD.md](docs/SEGURIDAD.md) |
+| CI/CD | `.github/workflows/ci.yml`, `deploy-prod.yml`, `.checkov.yaml` | fmt, validate, tflint, checkov (bloqueante), pytest, apply y smoke en LocalStack; deploy a prod con OIDC |
+| Arquitectura de producción | [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Diseño, costos, RPO/RTO y sacrificios |
+| Pruebas | `tests/test_ingesta.py`, `scripts/smoke_test.sh` | Idempotencia y lote parcial; prueba de humo de punta a punta |
 
 ## Estructura
 
 ```
 .
 ├── ENUNCIADO.md                 # qué se pide
-├── DECISIONES.md                # (a completar)
+├── DECISIONES.md                # supuestos y decisiones técnicas
 ├── Makefile                     # atajos (make up, apply-local, test, ...)
 ├── docker-compose.yml           # LocalStack 4.12 + tools
 ├── Dockerfile.tools
 ├── data/muestras/               # archivos de prueba y eventos (ver LEEME.md)
 ├── docs/
-│   ├── SEGURIDAD.md             # (a completar)
-│   ├── OPERACION.md             # (a completar)
-│   └── ARQUITECTURA.md          # contexto entregado; diseño a completar
+│   ├── SEGURIDAD.md             # hallazgos, severidad, corrección y commit
+│   ├── OPERACION.md             # alertas y runbooks
+│   └── ARQUITECTURA.md          # arquitectura de producción
 ├── infra/
 │   ├── bootstrap/               # estado remoto (S3 + bloqueo)
 │   ├── modules/
-│   │   ├── s3_bucket/           # entregado
-│   │   ├── lambda_function/     # entregado
-│   │   ├── dynamodb_table/      # entregado, referencia de buenas prácticas
-│   │   ├── network/             # entregado, solo prod
-│   │   ├── ingesta/             # <- tu entregable
-│   │   ├── api/                 # <- tu entregable
-│   │   └── observabilidad/      # <- tu entregable
+│   │   ├── s3_bucket/           # privado, cifrado, versionado (corregido)
+│   │   ├── lambda_function/     # rol con mínimo privilegio + log group (corregido)
+│   │   ├── dynamodb_table/
+│   │   ├── network/             # subredes de datos aisladas (corregido), solo prod
+│   │   ├── ingesta/             # S3 -> SQS (+DLQ) -> Lambda
+│   │   ├── api/                 # API Gateway REST -> Lambda
+│   │   └── observabilidad/      # SNS + alarmas
 │   └── envs/
 │       ├── local/               # LocalStack: se aplica
 │       └── prod/                # AWS real: solo validate
 ├── services/
-│   ├── ingesta/                 # validación entregada; lote e idempotencia a completar
+│   ├── ingesta/                 # validación, idempotencia, lote parcial
 │   ├── api_archivos/            # entregado
 │   └── salud/                   # Lambda de ejemplo
 ├── scripts/
 │   ├── subir_muestras.sh        # simula al proceso externo
-│   └── smoke_test.sh            # parte 1 entregada; 2 y 3 a completar
+│   └── smoke_test.sh            # salud + ingesta (dos cargas) + API
 ├── tests/
-└── .github/workflows/ci.yml     # pruebas entregadas; el resto a completar
+├── .checkov.yaml                # excepciones de checkov, justificadas en SEGURIDAD.md
+└── .github/workflows/
+    ├── ci.yml                   # pruebas, terraform, checkov, LocalStack
+    └── deploy-prod.yml          # plan en PR / apply en main con aprobación (OIDC)
 ```
 
 ## Puesta en marcha
@@ -88,11 +86,24 @@ aws s3 ls                                   # ya apunta a LocalStack
 aws dynamodb scan --table-name inv-local-control-archivos
 ```
 
-Cuando tengas la ingesta:
+Ingesta y prueba de humo de punta a punta:
 
 ```bash
-make muestras        # sube los archivos de data/muestras al bucket landing
-make smoke
+make smoke           # sube las muestras DOS veces y verifica:
+                     #  - mismo estado en la tabla de control y en el curado
+                     #  - reenvío corregido de las 08:00 = versión nueva
+                     #  - vacío y encabezado distinto = RECHAZADO
+                     #  - cola principal y DLQ vacías
+                     #  - API: /salud 200, /archivos?fecha 200, sin fecha 400
+make muestras        # solo sube los archivos de data/muestras al landing
+```
+
+Ver qué pasó con los archivos de un día:
+
+```bash
+make shell
+API=$(terraform -chdir=infra/envs/local output -raw api_id)
+curl -s "http://localstack:4566/restapis/$API/v1/_user_request_/archivos?fecha=2026-03-02" | jq
 ```
 
 Para empezar de cero: `make down && make up && make apply-local`.
@@ -102,3 +113,5 @@ Para empezar de cero: `make down && make up && make apply-local`.
 - La imagen de LocalStack está fijada en **4.12**, la última edición community que arranca sin token. No la cambies.
 - En LocalStack, IAM **no se hace cumplir**: que algo funcione no prueba que sus permisos sean correctos.
 - LocalStack ejecuta las Lambdas en contenedores hermanos, por eso monta `/var/run/docker.sock`.
+- La awscli v1 del contenedor no aplica `AWS_ENDPOINT_URL` a SQS: usa `aws --endpoint-url "$AWS_ENDPOINT_URL" sqs ...`.
+- Producción (`infra/envs/prod`) solo se valida. Para un plan real: `terraform init -backend-config="bucket=inv-tfstate-<cuenta>"` (estado creado por `infra/bootstrap`).

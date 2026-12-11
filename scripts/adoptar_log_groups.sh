@@ -21,8 +21,9 @@ for direccion in "${!GRUPOS[@]}"; do
   if [ "$existe" = "1" ]; then
     echo "adoptando $grupo"
     # Si ya estaba en el estado (lectura anterior incompleta), no es un error.
-    if ! salida=$(terraform import -input=false "$direccion" "$grupo" 2>&1); then
+    if ! salida=$(terraform import -input=false "$direccion" "$grupo" 2>&1 >/dev/null); then
       grep -q "already managed by Terraform" <<<"$salida" || { echo "$salida" >&2; exit 1; }
+    else [ -z "$salida" ] || echo "$salida" >&2
     fi
   fi
 done

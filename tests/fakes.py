@@ -24,7 +24,7 @@ class FakeS3:
     def put(self, bucket: str, key: str, contenido: bytes) -> None:
         self.objetos[(bucket, key)] = contenido
 
-    def get_object(self, Bucket: str, Key: str) -> dict:
+    def get_object(self, Bucket: str, Key: str, **_) -> dict:
         return {"Body": io.BytesIO(self.objetos[(Bucket, Key)])}
 
     def copy_object(self, CopySource: dict, Bucket: str, Key: str) -> dict:

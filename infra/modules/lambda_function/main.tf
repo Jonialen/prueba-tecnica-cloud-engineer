@@ -34,7 +34,10 @@ resource "aws_cloudwatch_log_group" "this" {
   tags              = var.tags
 }
 
-# Toda Lambda solo puede escribir en su propio log group. Nada más por defecto.
+# Toda Lambda solo puede escribir en su propio log group; cualquier permiso
+# adicional se suma explícitamente con var.politica_json. Se combina en un solo
+# documento (y no con count) porque politica_json suele depender de ARNs que
+# no se conocen hasta el apply.
 data "aws_iam_policy_document" "logs" {
   statement {
     sid       = "EscribirLogsPropios"
@@ -43,18 +46,17 @@ data "aws_iam_policy_document" "logs" {
   }
 }
 
-resource "aws_iam_role_policy" "logs" {
-  name   = "${var.nombre}-logs"
-  role   = aws_iam_role.this.id
-  policy = data.aws_iam_policy_document.logs.json
+data "aws_iam_policy_document" "permisos" {
+  source_policy_documents = concat(
+    [data.aws_iam_policy_document.logs.json],
+    var.politica_json == null ? [] : [var.politica_json],
+  )
 }
 
-# Permisos propios de la función: los decide quien la usa, explícitamente.
 resource "aws_iam_role_policy" "permisos" {
-  count  = var.politica_json == null ? 0 : 1
   name   = "${var.nombre}-permisos"
   role   = aws_iam_role.this.id
-  policy = var.politica_json
+  policy = data.aws_iam_policy_document.permisos.json
 }
 
 resource "aws_lambda_function" "this" {
@@ -73,5 +75,5 @@ resource "aws_lambda_function" "this" {
 
   tags = var.tags
 
-  depends_on = [aws_cloudwatch_log_group.this, aws_iam_role_policy.logs]
+  depends_on = [aws_cloudwatch_log_group.this, aws_iam_role_policy.permisos]
 }
